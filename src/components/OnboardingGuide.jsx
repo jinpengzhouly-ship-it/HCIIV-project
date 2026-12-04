@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 export const GUIDE_STEPS = [
   {
@@ -69,17 +70,19 @@ export default function OnboardingGuide({ open, stepIndex, onStepChange, onClose
 
   if (!open) return null;
 
-  return (
-    <div
-      className="tour-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="tour-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="tour-card">
+  return createPortal(
+    <>
+      <div
+        className="tour-backdrop"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        className="tour-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tour-title"
+      >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
           <span className="kicker">{step.stepLabel.toUpperCase()}</span>
           <button
@@ -163,6 +166,7 @@ export default function OnboardingGuide({ open, stepIndex, onStepChange, onClose
           </div>
         </div>
       </div>
-    </div>
+    </>,
+    document.body
   );
 }
