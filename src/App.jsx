@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import scenarioData from './data/demo-15km.json';
 import {
   ICON,
@@ -17,6 +17,7 @@ import {
 } from './utils/computeTradeoffs';
 import ComparisonChart from './components/ComparisonChart';
 import OnboardingGuide from './components/OnboardingGuide';
+import RouteSearchBar from './components/RouteSearchBar';
 
 function Icon({ d, size = 20, sw = 1.9 }) {
   return (
@@ -28,18 +29,74 @@ function Icon({ d, size = 20, sw = 1.9 }) {
 
 export default function App() {
   const q = new URLSearchParams(window.location.search);
-  const [budget, setBudget] = useState(() => clampB(parseFloat(q.get('budget') ?? scenarioData.defaultPreferences.maxBudgetEUR)));
-  const [time, setTime] = useState(() => clampT(parseFloat(q.get('time') ?? scenarioData.defaultPreferences.maxTimeMinutes)));
-  const [timeframe, setTimeframe] = useState(() => q.get('tf') || 'trip');
+  const isEval = q.get('eval') === '1';
+  const isLocked = q.get('lock') === '1';
+  const participantId = q.get('pid') || 'anon';
+
+  const initialBudget = clampB(parseFloat(q.get('budget') ?? scenarioData.defaultPreferences.maxBudgetEUR));
+  const initialTime = clampT(parseFloat(q.get('time') ?? scenarioData.defaultPreferences.maxTimeMinutes));
+  const initialTf = q.get('tf') || 'trip';
+  const initialView = q.get('view') || 'all';
+
+  const [budget, setBudget] = useState(initialBudget);
+  const [time, setTime] = useState(initialTime);
+  const [timeframe, setTimeframe] = useState(initialTf);
   const [selected, setSelected] = useState(() => q.get('select') || null);
   const [chosen, setChosen] = useState(null);
-  const [view, setView] = useState(() => q.get('view') || 'all');
+  const [view, setView] = useState(initialView);
   const [sort, setSort] = useState('fixed');
   const [hover, setHover] = useState(null);
   const [aboutOpen, setAboutOpen] = useState(false);
 
+  const [activeModes, setActiveModes] = useState(scenarioData.modes);
+  const [routeInfo, setRouteInfo] = useState({
+    heading: '15 km to campus',
+    km: 15,
+    isLive: false,
+  });
+
+  // Session Logger for Evaluations
+  const sessionStartRef = useRef(Date.now());
+  const eventsRef = useRef([
+    {
+      t: 0,
+      type: 'session_start',
+      pid: participantId,
+      initialView,
+      locked: isLocked,
+      budget: initialBudget,
+      time: initialTime,
+      timeframe: initialTf,
+    },
+  ]);
+  const [eventCount, setEventCount] = useState(1);
+
+  const logEvent = (type, detail = {}) => {
+    const elapsedSec = Number(((Date.now() - sessionStartRef.current) / 1000).toFixed(2));
+    eventsRef.current.push({ t: elapsedSec, type, ...detail });
+    setEventCount(eventsRef.current.length);
+  };
+
+  const handleExportLog = () => {
+    const payload = {
+      participantId,
+      exportedAt: new Date().toISOString(),
+      durationSec: Number(((Date.now() - sessionStartRef.current) / 1000).toFixed(2)),
+      finalState: { budget, time, timeframe, view, selected, chosen, route: routeInfo },
+      events: eventsRef.current,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `session-${participantId}-${view}-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Onboarding Guide
   const [guideOpen, setGuideOpen] = useState(() => {
-    if (q.get('guide') === '1') return true;
+    if (isEval || q.get('guide') === '1') return true;
     try {
       return localStorage.getItem('itt_guide_seen_v1') !== 'true';
     } catch {
@@ -50,16 +107,20 @@ export default function App() {
 
   const handleCloseGuide = () => {
     setGuideOpen(false);
-    try {
-      localStorage.setItem('itt_guide_seen_v1', 'true');
-    } catch {
-      // Ignore storage restrictions
+    logEvent('guide_closed', { lastStep: guideStep + 1 });
+    if (!isEval) {
+      try {
+        localStorage.setItem('itt_guide_seen_v1', 'true');
+      } catch {
+        // Ignore storage restrictions
+      }
     }
   };
 
   const handleOpenGuide = () => {
     setGuideStep(0);
     setGuideOpen(true);
+    logEvent('guide_opened');
   };
 
   useEffect(() => {
@@ -70,13 +131,45 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const computed = useMemo(() => computeTradeoffs(scenarioData.modes, budget, time), [budget, time]);
+  const computed = useMemo(() => computeTradeoffs(activeModes, budget, time), [activeModes, budget, time]);
   const { modes, elig, n, lowCo2, lowCost, fastest } = computed;
   const tf = getTimeframe(timeframe);
   const mult = tf.mult;
 
+  const updateBudget = (val) => {
+    const next = clampB(val);
+    setBudget(next);
+    logEvent('budget_change', { budget: next });
+  };
+
+  const updateTime = (val) => {
+    const next = clampT(val);
+    setTime(next);
+    logEvent('time_change', { time: next });
+  };
+
+  const handleTimeframeChange = (tfId) => {
+    setTimeframe(tfId);
+    logEvent('timeframe_change', { timeframe: tfId });
+  };
+
+  const handleViewChange = (viewId) => {
+    if (isLocked) return;
+    setView(viewId);
+    logEvent('view_change', { view: viewId });
+  };
+
+  const handleSortChange = (sortId) => {
+    setSort(sortId);
+    logEvent('sort_change', { sort: sortId });
+  };
+
   const handlePickMode = (id) => {
-    setSelected((prev) => (prev === id ? null : id));
+    setSelected((prev) => {
+      const next = prev === id ? null : id;
+      logEvent('mode_select', { mode: next });
+      return next;
+    });
     setChosen(null);
   };
 
@@ -87,6 +180,7 @@ export default function App() {
     setSelected(null);
     setChosen(null);
     setSort('fixed');
+    logEvent('filters_reset');
   };
 
   const limText = `a ${eur(budget)} budget and ${time}-minute limit`;
@@ -138,6 +232,37 @@ export default function App() {
 
   return (
     <div className="wrap">
+      {isEval && (
+        <div
+          style={{
+            background: '#FEF3E4',
+            border: '1.5px solid #EDD3B1',
+            borderRadius: '14px',
+            padding: '10px 16px',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            fontSize: '13px',
+            color: '#7A4A0C',
+          }}
+        >
+          <span>
+            <strong>Evaluation Mode</strong> · Participant: <strong>{participantId}</strong> · View:{' '}
+            <strong>{view}</strong> {isLocked ? '(Locked)' : '(Unlocked)'} · Logged actions:{' '}
+            <strong>{eventCount}</strong>
+          </span>
+          <button
+            className="btn"
+            onClick={handleExportLog}
+            style={{ minHeight: '34px', padding: '4px 14px', fontSize: '13px' }}
+          >
+            Export Session Log (.json)
+          </button>
+        </div>
+      )}
+
       <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
@@ -156,12 +281,18 @@ export default function App() {
           <span
             className="pill"
             style={
-              scenarioData.scenario.isSynthetic
+              routeInfo.isLive
+                ? { color: 'var(--ok)', background: 'var(--ok-bg)', border: '1px solid #B7DFC9' }
+                : scenarioData.scenario.isSynthetic
                 ? { color: '#7A4A0C', background: 'var(--warn-bg)', border: '1px solid var(--warn-border)' }
                 : { color: 'var(--ok)', background: 'var(--ok-bg)', border: '1px solid #B7DFC9' }
             }
           >
-            {scenarioData.scenario.isSynthetic ? 'Illustrative data' : 'Sourced Dutch data'}
+            {routeInfo.isLive
+              ? 'Live NS & OpenRouteService data'
+              : scenarioData.scenario.isSynthetic
+              ? 'Illustrative data'
+              : 'Sourced Dutch data'}
           </span>
           <button className="btn" onClick={handleOpenGuide}>Quick guide</button>
           <button className="btn" onClick={() => setAboutOpen(true)}>About these estimates</button>
@@ -171,18 +302,48 @@ export default function App() {
       <section aria-label="Scenario" style={{ background: 'var(--navy)', color: '#fff', borderRadius: '20px', padding: '22px 28px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '20px' }}>
         <div style={{ flex: '1 1 420px', minWidth: 0 }}>
           <div style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.12em', color: '#9FE0D6' }}>YOUR COMMUTE</div>
-          <h2 style={{ color: '#fff', margin: '4px 0 6px', fontSize: '30px', lineHeight: 1.15 }}>15 km to campus</h2>
+          <h2 style={{ color: '#fff', margin: '4px 0 6px', fontSize: '30px', lineHeight: 1.15 }}>{routeInfo.heading}</h2>
           <p style={{ margin: 0, color: '#D3ECEA', maxWidth: '640px' }}>
             You&apos;re choosing how to travel to university. Adjust how much money and time you can spend, compare the options, and decide what suits you.
           </p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-          <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)' }}>15 km benchmark</span>
+          <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)' }}>
+            {routeInfo.isLive ? `${routeInfo.km} km live route` : '15 km benchmark'}
+          </span>
           <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)' }}>
             Viewing: {tf.label} ({tf.unit})
           </span>
         </div>
       </section>
+
+      {!isEval && (
+        <RouteSearchBar
+          isLive={routeInfo.isLive}
+          onRouteLoaded={(data) => {
+            setActiveModes(data.modes);
+            setRouteInfo({
+              heading: `${data.distanceKm} km: ${data.fromName.split(',')[0]} → ${data.toName.split(',')[0]}`,
+              km: data.distanceKm,
+              isLive: true,
+            });
+            setSelected(null);
+            setChosen(null);
+            logEvent('live_route_loaded', {
+              from: data.fromName,
+              to: data.toName,
+              distanceKm: data.distanceKm,
+            });
+          }}
+          onResetBenchmark={() => {
+            setActiveModes(scenarioData.modes);
+            setRouteInfo({ heading: '15 km to campus', km: 15, isLive: false });
+            setSelected(null);
+            setChosen(null);
+            logEvent('benchmark_restored');
+          }}
+        />
+      )}
 
       <div className="main-row">
         <section className="panel col-side" aria-labelledby="h-prio" data-tour="panel-priorities" style={{ gap: '22px' }}>
@@ -197,13 +358,13 @@ export default function App() {
               <span className="ctrl-val num">{eur(budget)}</span>
             </div>
             <div className="ctrl-row">
-              <button className="btn icon-btn" disabled={budget <= 0} onClick={() => setBudget(clampB(budget - 0.5))} aria-label="Decrease budget by €0.50">−</button>
-              <input id="budget" type="range" min="0" max="10" step="0.5" value={budget} onChange={(e) => setBudget(clampB(parseFloat(e.target.value)))} />
-              <button className="btn icon-btn" disabled={budget >= 10} onClick={() => setBudget(clampB(budget + 0.5))} aria-label="Increase budget by €0.50">+</button>
+              <button className="btn icon-btn" disabled={budget <= 0} onClick={() => updateBudget(budget - 0.5)} aria-label="Decrease budget by €0.50">−</button>
+              <input id="budget" type="range" min="0" max="10" step="0.5" value={budget} onChange={(e) => updateBudget(parseFloat(e.target.value))} />
+              <button className="btn icon-btn" disabled={budget >= 10} onClick={() => updateBudget(budget + 0.5)} aria-label="Increase budget by €0.50">+</button>
             </div>
             <div className="markers" aria-hidden="true">
               {modes.map((m) => (
-                <div key={m.id} className={`marker ${m.inBudget ? 'in' : 'out'}`} style={{ left: `${(m.costEUR / 10) * 100}%` }} title={`${m.label} ${eur(m.costEUR)}`}>
+                <div key={m.id} className={`marker ${m.inBudget ? 'in' : 'out'}`} style={{ left: `${(Math.min(10, m.costEUR) / 10) * 100}%` }} title={`${m.label} ${eur(m.costEUR)}`}>
                   <Icon d={ICON[m.id]} size={14} sw={2} />
                 </div>
               ))}
@@ -217,13 +378,13 @@ export default function App() {
               <span className="ctrl-val num">{time} min</span>
             </div>
             <div className="ctrl-row">
-              <button className="btn icon-btn" disabled={time <= 15} onClick={() => setTime(clampT(time - 5))} aria-label="Decrease travel time by 5 minutes">−</button>
-              <input id="time" type="range" min="15" max="90" step="5" value={time} onChange={(e) => setTime(clampT(parseFloat(e.target.value)))} />
-              <button className="btn icon-btn" disabled={time >= 90} onClick={() => setTime(clampT(time + 5))} aria-label="Increase travel time by 5 minutes">+</button>
+              <button className="btn icon-btn" disabled={time <= 15} onClick={() => updateTime(time - 5)} aria-label="Decrease travel time by 5 minutes">−</button>
+              <input id="time" type="range" min="15" max="90" step="5" value={time} onChange={(e) => updateTime(parseFloat(e.target.value))} />
+              <button className="btn icon-btn" disabled={time >= 90} onClick={() => updateTime(time + 5)} aria-label="Increase travel time by 5 minutes">+</button>
             </div>
             <div className="markers" aria-hidden="true">
               {modes.map((m) => (
-                <div key={m.id} className={`marker ${m.inTime ? 'in' : 'out'}`} style={{ left: `${((m.minutes - 15) / 75) * 100}%` }} title={`${m.label} ${m.minutes} min`}>
+                <div key={m.id} className={`marker ${m.inTime ? 'in' : 'out'}`} style={{ left: `${((Math.min(90, Math.max(15, m.minutes)) - 15) / 75) * 100}%` }} title={`${m.label} ${m.minutes} min`}>
                   <Icon d={ICON[m.id]} size={14} sw={2} />
                 </div>
               ))}
@@ -253,9 +414,10 @@ export default function App() {
           sort={sort}
           selected={selected}
           hover={hover}
-          onTimeframeChange={setTimeframe}
-          onViewChange={setView}
-          onSortChange={setSort}
+          locked={isLocked}
+          onTimeframeChange={handleTimeframeChange}
+          onViewChange={handleViewChange}
+          onSortChange={handleSortChange}
           onPickMode={handlePickMode}
           onHoverMode={setHover}
           onReset={handleReset}
@@ -276,10 +438,20 @@ export default function App() {
               modes={modes}
               tf={tf}
               isChosen={chosen === selMode.id}
-              onChoose={() => setChosen(selMode.id)}
+              onChoose={() => {
+                setChosen(selMode.id);
+                logEvent('mode_choose', {
+                  mode: selMode.id,
+                  budget,
+                  time,
+                  timeframe,
+                  view,
+                });
+              }}
               onClear={() => {
                 setSelected(null);
                 setChosen(null);
+                logEvent('mode_cleared');
               }}
             />
           )}
@@ -383,7 +555,10 @@ export default function App() {
       <OnboardingGuide
         open={guideOpen}
         stepIndex={guideStep}
-        onStepChange={setGuideStep}
+        onStepChange={(nextStep) => {
+          setGuideStep(nextStep);
+          logEvent('guide_step', { step: nextStep + 1 });
+        }}
         onClose={handleCloseGuide}
       />
     </div>
