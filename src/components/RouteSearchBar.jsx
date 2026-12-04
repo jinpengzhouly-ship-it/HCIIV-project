@@ -1,21 +1,10 @@
 import { useState } from 'react';
 
 async function searchDutchPlace(query) {
-  if (!query || query.trim().length < 3) return [];
-  const url = `https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?q=${encodeURIComponent(query)}&rows=5`;
-  const res = await fetch(url);
-  const data = await res.json();
-  return (data.response?.docs || [])
-    .map((doc) => {
-      const match = doc.centroide_ll?.match(/POINT\(([\d.]+)\s+([\d.]+)\)/);
-      return {
-        id: doc.id,
-        label: doc.weergavenaam,
-        lon: match ? parseFloat(match[1]) : null,
-        lat: match ? parseFloat(match[2]) : null,
-      };
-    })
-    .filter((d) => d.lat !== null && d.lon !== null);
+  if (!query || query.trim().length < 2) return [];
+  const res = await fetch(`/api/places?q=${encodeURIComponent(query)}`);
+  if (!res.ok) return [];
+  return await res.json();
 }
 
 export default function RouteSearchBar({ onRouteLoaded, onResetBenchmark, isLive }) {
@@ -58,7 +47,13 @@ export default function RouteSearchBar({ onRouteLoaded, onResetBenchmark, isLive
         toName: dest.label,
       });
       const res = await fetch(`/api/route?${params}`);
-      const data = await res.json();
+      const rawText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error(`Server error (${res.status}): ${rawText.slice(0, 120)}`);
+      }
       if (!res.ok || !data.modes) throw new Error(data.error || 'Route lookup failed');
       onRouteLoaded(data);
     } catch (e2) {
@@ -94,14 +89,15 @@ export default function RouteSearchBar({ onRouteLoaded, onResetBenchmark, isLive
           style={{ width: '100%', padding: '8px 12px', borderRadius: '10px', border: '1px solid #b9deda' }}
         />
         {fromOpts.length > 0 && !origin && (
-          <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid var(--border)', borderRadius: '10px', zIndex: 50, boxShadow: 'var(--shadow)' }}>
+          <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid var(--border)', borderRadius: '10px', zIndex: 50, boxShadow: 'var(--shadow)', overflow: 'hidden' }}>
             {fromOpts.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => { setOrigin(opt); setFromText(opt.label); setFromOpts([]); }}
-                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px' }}
+                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', borderBottom: '1px solid var(--border)', background: 'transparent', cursor: 'pointer', fontSize: '13px' }}
               >
+                {opt.type === 'station' ? '🚆 ' : '📍 '}
                 {opt.label}
               </button>
             ))}
@@ -117,41 +113,13 @@ export default function RouteSearchBar({ onRouteLoaded, onResetBenchmark, isLive
           type="text"
           value={toText}
           onChange={(e) => handleToInput(e.target.value)}
-          placeholder="e.g. Leiden Snellius"
+          placeholder="e.g. Leiden Centraal"
           style={{ width: '100%', padding: '8px 12px', borderRadius: '10px', border: '1px solid #b9deda' }}
         />
         {toOpts.length > 0 && !dest && (
-          <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid var(--border)', borderRadius: '10px', zIndex: 50, boxShadow: 'var(--shadow)' }}>
+          <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid var(--border)', borderRadius: '10px', zIndex: 50, boxShadow: 'var(--shadow)', overflow: 'hidden' }}>
             {toOpts.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => { setDest(opt); setToText(opt.label); setToOpts([]); }}
-                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px' }}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <button type="submit" className="btn btn-primary" disabled={loading} style={{ minHeight: '40px' }}>
-        {loading ? 'Calculating…' : 'Calculate live route'}
-      </button>
-
-      {isLive && (
-        <button
-          type="button"
-          className="btn"
-          onClick={() => { setFromText(''); setToText(''); setOrigin(null); setDest(null); onResetBenchmark(); }}
-          style={{ minHeight: '40px' }}
-        >
-          Back to 15 km benchmark
-        </button>
-      )}
-
-      {err && <div style={{ width: '100%', fontSize: '13px', color: 'var(--warn)' }}>{err}</div>}
-    </form>
-  );
-}
