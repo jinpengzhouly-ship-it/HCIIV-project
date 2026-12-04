@@ -94,7 +94,11 @@ export default function RouteSearchBar({ onRouteLoaded, onResetBenchmark, isLive
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => { setOrigin(opt); setFromText(opt.label); setFromOpts([]); }}
+                onClick={() => {
+                  setOrigin(opt);
+                  setFromText(opt.label);
+                  setFromOpts([]);
+                }}
                 style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', borderBottom: '1px solid var(--border)', background: 'transparent', cursor: 'pointer', fontSize: '13px' }}
               >
                 {opt.type === 'station' ? '🚆 ' : '📍 '}
@@ -122,4 +126,43 @@ export default function RouteSearchBar({ onRouteLoaded, onResetBenchmark, isLive
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => { setDest(opt); setToText(opt.label); setToOpts([]); }}
+                onClick={() => {
+                  setDest(opt);
+                  setToText(opt.label);
+                  setToOpts([]);
+                }}
+                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', borderBottom: '1px solid var(--border)', background: 'transparent', cursor: 'pointer', fontSize: '13px' }}
+              >
+                {opt.type === 'station' ? '🚆 ' : '📍 '}
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button type="submit" className="btn btn-primary" disabled={loading} style={{ minHeight: '40px' }}>
+        {loading ? 'Calculating…' : 'Calculate live route'}
+      </button>
+
+      {isLive && (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setFromText('');
+            setToText('');
+            setOrigin(null);
+            setDest(null);
+            onResetBenchmark();
+          }}
+          style={{ minHeight: '40px' }}
+        >
+          Back to 15 km benchmark
+        </button>
+      )}
+
+      {err && <div style={{ width: '100%', fontSize: '13px', color: 'var(--warn)' }}>{err}</div>}
+    </form>
+  );
+}
