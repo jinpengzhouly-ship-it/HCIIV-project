@@ -5,15 +5,19 @@ import {
   ICON,
   OK_PATH,
   NO_PATH,
+  computeScales,
   getTimeframe,
   clampB,
   clampT,
+  clampDays,
   eur,
+  eurCompact,
   kg,
   fmtTime,
-  ceil5,
+  ceilStep,
   joinList,
   minBy,
+  maxBy,
   computeTradeoffs,
 } from './utils/computeTradeoffs';
 import ComparisonChart from './components/ComparisonChart';
@@ -21,6 +25,7 @@ import OnboardingGuide from './components/OnboardingGuide';
 import RouteSearchBar from './components/RouteSearchBar';
 
 const VALID_VIEWS = new Set(['all', 'slope', 'weighted', 'map', 'cost', 'time', 'co2']);
+const DEFAULT_WEIGHTS = { cost: 34, time: 33, co2: 33 };
 
 function Icon({ d, size = 20, sw = 1.9 }) {
   return (
@@ -46,15 +51,28 @@ export default function App() {
   const isLocked = q.get('lock') === '1';
   const participantId = q.get('pid') || 'anon';
 
-  const initialBudget = clampB(parseFloat(q.get('budget') ?? scenarioData.defaultPreferences.maxBudgetEUR));
-  const initialTime = clampT(parseFloat(q.get('time') ?? scenarioData.defaultPreferences.maxTimeMinutes));
+  const initialScales = computeScales(scenarioData.modes);
+  const initialBudget = clampB(
+    parseFloat(q.get('budget') ?? scenarioData.defaultPreferences.maxBudgetEUR),
+    initialScales
+  );
+  const initialTime = clampT(
+    parseFloat(q.get('time') ?? scenarioData.defaultPreferences.maxTimeMinutes),
+    initialScales
+  );
+  const initialDays = clampDays(parseFloat(q.get('days') ?? '5'));
   const initialTf = q.get('tf') || 'trip';
   const rawView = q.get('view');
   const initialView = rawView && VALID_VIEWS.has(rawView) ? rawView : 'all';
 
+  const [activeModes, setActiveModes] = useState(scenarioData.modes);
+  const scales = useMemo(() => computeScales(activeModes), [activeModes]);
+
   const [budget, setBudget] = useState(initialBudget);
   const [time, setTime] = useState(initialTime);
+  const [daysPerWeek, setDaysPerWeek] = useState(initialDays);
   const [timeframe, setTimeframe] = useState(initialTf);
+  const [weights, setWeights] = useState(DEFAULT_WEIGHTS);
   const [selected, setSelected] = useState(() => q.get('select') || null);
   const [chosen, setChosen] = useState(null);
   const [view, setView] = useState(initialView);
@@ -63,7 +81,6 @@ export default function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [cardsOpen, setCardsOpen] = useState(false);
 
-  const [activeModes, setActiveModes] = useState(scenarioData.modes);
   const [routeInfo, setRouteInfo] = useState({
     heading: '15 km to campus',
     km: 15,
@@ -81,6 +98,7 @@ export default function App() {
       locked: isLocked,
       budget: initialBudget,
       time: initialTime,
+      daysPerWeek: initialDays,
       timeframe: initialTf,
     },
   ]);
@@ -97,7 +115,17 @@ export default function App() {
       participantId,
       exportedAt: new Date().toISOString(),
       durationSec: Number(((Date.now() - sessionStartRef.current) / 1000).toFixed(2)),
-      finalState: { budget, time, timeframe, view, selected, chosen, route: routeInfo },
+      finalState: {
+        budget,
+        time,
+        daysPerWeek,
+        timeframe,
+        view,
+        weights,
+        selected,
+        chosen,
+        route: routeInfo,
+      },
       events: eventsRef.current,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -133,9 +161,15 @@ export default function App() {
   };
 
   const handleOpenGuide = () => {
+    setAboutOpen(false);
     setGuideStep(0);
     setGuideOpen(true);
     logEvent('guide_opened');
+  };
+
+  const handleOpenAbout = () => {
+    if (guideOpen) setGuideOpen(false);
+    setAboutOpen(true);
   };
 
   useEffect(() => {
@@ -146,21 +180,33 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const computed = useMemo(() => computeTradeoffs(activeModes, budget, time), [activeModes, budget, time]);
-  const { modes, elig, n, lowCo2, lowCost, fastest } = computed;
-  const tf = getTimeframe(timeframe);
+  const computed = useMemo(
+    () => computeTradeoffs(activeModes, budget, time),
+    [activeModes, budget, time]
+  );
+  const { modes, elig, n, lowCo2, highCo2, lowCost, fastest } = computed;
+  const tf = getTimeframe(timeframe, daysPerWeek);
   const mult = tf.mult;
+  const yearTrips = daysPerWeek * 2 * 30;
+  const lowestAll = minBy(modes, 'kgCO2e');
+  const highestAll = maxBy(modes, 'kgCO2e');
 
   const updateBudget = (val) => {
-    const next = clampB(val);
+    const next = clampB(val, scales);
     setBudget(next);
     logEvent('budget_change', { budget: next });
   };
 
   const updateTime = (val) => {
-    const next = clampT(val);
+    const next = clampT(val, scales);
     setTime(next);
     logEvent('time_change', { time: next });
+  };
+
+  const updateDays = (val) => {
+    const next = clampDays(val);
+    setDaysPerWeek(next);
+    logEvent('days_change', { daysPerWeek: next });
   };
 
   const handleTimeframeChange = (tfId) => {
@@ -179,6 +225,11 @@ export default function App() {
     logEvent('sort_change', { sort: sortId });
   };
 
+  const handleWeightsChange = (nextWeights) => {
+    setWeights(nextWeights);
+    logEvent('weights_change', { weights: nextWeights });
+  };
+
   const handlePickMode = (id) => {
     setSelected((prev) => {
       const next = prev === id ? null : id;
@@ -189,29 +240,52 @@ export default function App() {
   };
 
   const handleReset = () => {
-    setBudget(scenarioData.defaultPreferences.maxBudgetEUR);
-    setTime(scenarioData.defaultPreferences.maxTimeMinutes);
+    setBudget(clampB(scenarioData.defaultPreferences.maxBudgetEUR, scales));
+    setTime(clampT(scenarioData.defaultPreferences.maxTimeMinutes, scales));
+    setDaysPerWeek(5);
     setTimeframe('trip');
+    setWeights(DEFAULT_WEIGHTS);
     setSelected(null);
     setChosen(null);
     setSort('fixed');
     logEvent('filters_reset');
   };
 
+  const handleWidenLimits = () => {
+    const maxModeCost = Math.max(...activeModes.map((m) => m.costEUR));
+    const maxModeTime = Math.max(...activeModes.map((m) => m.minutes));
+    const nextB = clampB(ceilStep(maxModeCost, scales.costStep), scales);
+    const nextT = clampT(ceilStep(maxModeTime, scales.timeStep), scales);
+    setBudget(nextB);
+    setTime(nextT);
+    logEvent('limits_widened', { budget: nextB, time: nextT });
+  };
+
   let insightA = '';
   let insightB = '';
   let insightC = '';
+  let co2Sentence = '';
+
+  const timeSpan = Math.max(1, scales.maxTime - scales.minTime);
 
   if (n === 0) {
     insightA = 'No option fits both limits.';
     const best = modes.reduce((acc, m) => {
-      const score = Math.max(0, m.costEUR - budget) / 10 + Math.max(0, m.minutes - time) / 75;
+      const score =
+        Math.max(0, m.costEUR - budget) / scales.maxCost +
+        Math.max(0, m.minutes - time) / timeSpan;
       return !acc || score < acc.score ? { m, score } : acc;
     }, null);
     const parts = [];
-    if (!best.m.inBudget) parts.push(eur(best.m.costEUR));
-    if (!best.m.inTime) parts.push(`${ceil5(best.m.minutes)} min`);
+    if (!best.m.inBudget) parts.push(eur(ceilStep(best.m.costEUR, scales.costStep)));
+    if (!best.m.inTime) parts.push(`${ceilStep(best.m.minutes, scales.timeStep)} min`);
     insightB = `Closest: ${best.m.label} needs ${joinList(parts)}.`;
+    if (highestAll && lowestAll && highestAll.kgCO2e > lowestAll.kgCO2e + 1e-9) {
+      co2Sentence = `At ${daysPerWeek} days/wk (${yearTrips} trips/yr), ${lowestAll.label} cuts ${kg(
+        highestAll.kgCO2e - lowestAll.kgCO2e,
+        yearTrips
+      )} CO₂e vs ${highestAll.label}.`;
+    }
   } else {
     insightA =
       n === 4
@@ -224,12 +298,14 @@ export default function App() {
       const single = modes.filter((m) => !m.eligible && (m.inBudget || m.inTime));
       if (single.length) {
         const p = single.reduce((acc, m) => {
-          const s = m.inBudget ? (m.minutes - time) / 75 : (m.costEUR - budget) / 10;
+          const s = m.inBudget
+            ? (m.minutes - time) / timeSpan
+            : (m.costEUR - budget) / scales.maxCost;
           return !acc || s < acc.s ? { m, s } : acc;
         }, null).m;
         insightB = p.inBudget
-          ? `Raise time to ${ceil5(p.minutes)} min for ${p.label}.`
-          : `Raise budget to ${eur(p.costEUR)} for ${p.label}.`;
+          ? `Raise time to ${ceilStep(p.minutes, scales.timeStep)} min for ${p.label}.`
+          : `Raise budget to ${eur(ceilStep(p.costEUR, scales.costStep))} for ${p.label}.`;
       } else {
         insightB = 'Others exceed both budget and time.';
       }
@@ -238,12 +314,45 @@ export default function App() {
       insightC =
         lowCo2.id === fastest.id
           ? `Fastest & lowest CO₂e: ${lowCo2.label}.`
-          : `Lowest CO₂e: ${lowCo2.label} (${kg(lowCo2.kgCO2e, mult)}). Fastest: ${fastest.label} (${fastest.minutes} min).`;
+          : `Lowest CO₂e: ${lowCo2.label} (${kg(lowCo2.kgCO2e, mult)}). Fastest: ${fastest.label} (${fmtTime(
+              fastest.minutes,
+              mult
+            )}).`;
+
+      if (highCo2 && highCo2.kgCO2e > lowCo2.kgCO2e + 1e-9) {
+        const diffYear = highCo2.kgCO2e - lowCo2.kgCO2e;
+        const pct = Math.round((diffYear / highCo2.kgCO2e) * 100);
+        co2Sentence = `Over 1 academic year (${yearTrips} trips), choosing ${lowCo2.label} over ${highCo2.label} saves ${kg(
+          diffYear,
+          yearTrips
+        )} of CO₂e (${pct}% less).`;
+      }
+    } else if (n === 1) {
+      const only = elig[0];
+      if (highestAll && only.id !== highestAll.id && highestAll.kgCO2e > only.kgCO2e + 1e-9) {
+        const diffYear = highestAll.kgCO2e - only.kgCO2e;
+        const pct = Math.round((diffYear / highestAll.kgCO2e) * 100);
+        co2Sentence = `Over 1 academic year (${yearTrips} trips), ${only.label} avoids ${kg(
+          diffYear,
+          yearTrips
+        )} of CO₂e vs ${highestAll.label} (${pct}% less).`;
+      } else if (lowestAll && lowestAll.kgCO2e < only.kgCO2e - 1e-9) {
+        const diffYear = only.kgCO2e - lowestAll.kgCO2e;
+        const pct = Math.round((diffYear / only.kgCO2e) * 100);
+        co2Sentence = `Widening limits for ${lowestAll.label} could cut ${kg(
+          diffYear,
+          yearTrips
+        )} CO₂e/year (${pct}% less).`;
+      }
     }
   }
 
   const selMode = modes.find((m) => m.id === selected);
   const countText = `${n} of 4 fit`;
+  const midTimeLabel =
+    scales.minTime === 15 && scales.maxTime === 90
+      ? '50'
+      : String(Math.round((scales.minTime + scales.maxTime) / 2));
 
   return (
     <div className="wrap">
@@ -310,7 +419,7 @@ export default function App() {
               : 'Sourced Dutch data'}
           </span>
           <button className="btn" style={{ minHeight: '36px', padding: '6px 14px', fontSize: '13px' }} onClick={handleOpenGuide}>Quick guide</button>
-          <button className="btn" style={{ minHeight: '36px', padding: '6px 14px', fontSize: '13px' }} onClick={() => setAboutOpen(true)}>About</button>
+          <button className="btn" style={{ minHeight: '36px', padding: '6px 14px', fontSize: '13px' }} onClick={handleOpenAbout}>About</button>
         </div>
       </header>
 
@@ -338,7 +447,7 @@ export default function App() {
             {routeInfo.isLive ? `${routeInfo.km} km live route` : '15 km benchmark'}
           </span>
           <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)', fontSize: '12px', padding: '4px 10px' }}>
-            {tf.label} ({tf.unit})
+            {tf.label} · {daysPerWeek}d/wk
           </span>
         </div>
       </section>
@@ -347,7 +456,10 @@ export default function App() {
         <RouteSearchBar
           isLive={routeInfo.isLive}
           onRouteLoaded={(data) => {
+            const nextScales = computeScales(data.modes);
             setActiveModes(data.modes);
+            setBudget((prev) => clampB(prev, nextScales));
+            setTime((prev) => clampT(prev, nextScales));
             setRouteInfo({
               heading: `${data.distanceKm} km: ${data.fromName.split(',')[0]} → ${data.toName.split(',')[0]}`,
               km: data.distanceKm,
@@ -362,7 +474,10 @@ export default function App() {
             });
           }}
           onResetBenchmark={() => {
+            const benchScales = computeScales(scenarioData.modes);
             setActiveModes(scenarioData.modes);
+            setBudget(clampB(scenarioData.defaultPreferences.maxBudgetEUR, benchScales));
+            setTime(clampT(scenarioData.defaultPreferences.maxTimeMinutes, benchScales));
             setRouteInfo({ heading: '15 km to campus', km: 15, isLive: false });
             setSelected(null);
             setChosen(null);
@@ -372,10 +487,10 @@ export default function App() {
       )}
 
       <div className="main-row">
-        <section className="panel col-side" aria-labelledby="h-prio" data-tour="panel-priorities" style={{ gap: '16px' }}>
+        <section className="panel col-side" aria-labelledby="h-prio" data-tour="panel-priorities" style={{ gap: '15px' }}>
           <div>
             <h2 id="h-prio" style={{ fontSize: '18px' }}>Your priorities</h2>
-            <p className="sub" style={{ fontSize: '13.5px' }}>Set your per-trip limits.</p>
+            <p className="sub" style={{ fontSize: '13.5px' }}>Set your per-trip limits &amp; frequency.</p>
           </div>
 
           <div className="ctrl">
@@ -384,9 +499,31 @@ export default function App() {
               <span className="ctrl-val num">{eur(budget)}</span>
             </div>
             <div className="ctrl-row">
-              <button className="btn icon-btn" disabled={budget <= 0} onClick={() => updateBudget(budget - 0.5)} aria-label="Decrease budget by €0.50">−</button>
-              <input id="budget" type="range" min="0" max="10" step="0.5" value={budget} onChange={(e) => updateBudget(parseFloat(e.target.value))} />
-              <button className="btn icon-btn" disabled={budget >= 10} onClick={() => updateBudget(budget + 0.5)} aria-label="Increase budget by €0.50">+</button>
+              <button
+                className="btn icon-btn"
+                disabled={budget <= 0}
+                onClick={() => updateBudget(budget - scales.costStep)}
+                aria-label={`Decrease budget by ${eur(scales.costStep)}`}
+              >
+                −
+              </button>
+              <input
+                id="budget"
+                type="range"
+                min="0"
+                max={scales.maxCost}
+                step={scales.costStep}
+                value={budget}
+                onChange={(e) => updateBudget(parseFloat(e.target.value))}
+              />
+              <button
+                className="btn icon-btn"
+                disabled={budget >= scales.maxCost}
+                onClick={() => updateBudget(budget + scales.costStep)}
+                aria-label={`Increase budget by ${eur(scales.costStep)}`}
+              >
+                +
+              </button>
             </div>
             <div className="markers" aria-hidden="true">
               {modes.map((m) => {
@@ -396,11 +533,11 @@ export default function App() {
                     key={m.id}
                     className={`marker ${m.inBudget ? 'in' : 'out'}`}
                     style={{
-                      left: `${(Math.min(10, m.costEUR) / 10) * 100}%`,
+                      left: `${(Math.min(scales.maxCost, Math.max(0, m.costEUR)) / scales.maxCost) * 100}%`,
                       background: m.inBudget ? mc.fill : '#FFFFFF',
                       color: m.inBudget ? '#FFFFFF' : mc.text,
                       border: m.inBudget ? '1.5px solid #FFFFFF' : '2px dashed #C9761A',
-                      opacity: m.inBudget ? 1 : 0.85,
+                      opacity: m.inBudget ? 1 : 0.88,
                     }}
                     title={`${m.label} ${eur(m.costEUR)}${m.inBudget ? '' : ' (over budget)'}`}
                   >
@@ -409,7 +546,11 @@ export default function App() {
                 );
               })}
             </div>
-            <div className="scale num"><span>€0</span><span>€5</span><span>€10</span></div>
+            <div className="scale num">
+              <span>€0</span>
+              <span>{eurCompact(scales.maxCost / 2, 1)}</span>
+              <span>{eurCompact(scales.maxCost, 1)}</span>
+            </div>
           </div>
 
           <div className="ctrl">
@@ -418,9 +559,31 @@ export default function App() {
               <span className="ctrl-val num">{time} min</span>
             </div>
             <div className="ctrl-row">
-              <button className="btn icon-btn" disabled={time <= 15} onClick={() => updateTime(time - 5)} aria-label="Decrease travel time by 5 minutes">−</button>
-              <input id="time" type="range" min="15" max="90" step="5" value={time} onChange={(e) => updateTime(parseFloat(e.target.value))} />
-              <button className="btn icon-btn" disabled={time >= 90} onClick={() => updateTime(time + 5)} aria-label="Increase travel time by 5 minutes">+</button>
+              <button
+                className="btn icon-btn"
+                disabled={time <= scales.minTime}
+                onClick={() => updateTime(time - scales.timeStep)}
+                aria-label={`Decrease travel time by ${scales.timeStep} minutes`}
+              >
+                −
+              </button>
+              <input
+                id="time"
+                type="range"
+                min={scales.minTime}
+                max={scales.maxTime}
+                step={scales.timeStep}
+                value={time}
+                onChange={(e) => updateTime(parseFloat(e.target.value))}
+              />
+              <button
+                className="btn icon-btn"
+                disabled={time >= scales.maxTime}
+                onClick={() => updateTime(time + scales.timeStep)}
+                aria-label={`Increase travel time by ${scales.timeStep} minutes`}
+              >
+                +
+              </button>
             </div>
             <div className="markers" aria-hidden="true">
               {modes.map((m) => {
@@ -430,11 +593,11 @@ export default function App() {
                     key={m.id}
                     className={`marker ${m.inTime ? 'in' : 'out'}`}
                     style={{
-                      left: `${((Math.min(90, Math.max(15, m.minutes)) - 15) / 75) * 100}%`,
+                      left: `${((Math.min(scales.maxTime, Math.max(scales.minTime, m.minutes)) - scales.minTime) / timeSpan) * 100}%`,
                       background: m.inTime ? mc.fill : '#FFFFFF',
                       color: m.inTime ? '#FFFFFF' : mc.text,
                       border: m.inTime ? '1.5px solid #FFFFFF' : '2px dashed #C9761A',
-                      opacity: m.inTime ? 1 : 0.85,
+                      opacity: m.inTime ? 1 : 0.88,
                     }}
                     title={`${m.label} ${m.minutes} min${m.inTime ? '' : ' (over time)'}`}
                   >
@@ -443,7 +606,54 @@ export default function App() {
                 );
               })}
             </div>
-            <div className="scale num"><span>15 min</span><span>50</span><span>90 min</span></div>
+            <div className="scale num">
+              <span>{scales.minTime} min</span>
+              <span>{midTimeLabel}</span>
+              <span>{scales.maxTime} min</span>
+            </div>
+          </div>
+
+          <div className="ctrl" style={{ paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
+            <div className="ctrl-head">
+              <label htmlFor="days">Travel days / week</label>
+              <span className="ctrl-val num" style={{ fontSize: '16px' }}>
+                {daysPerWeek} {daysPerWeek === 1 ? 'day' : 'days'}
+              </span>
+            </div>
+            <div className="ctrl-row">
+              <button
+                className="btn icon-btn"
+                disabled={daysPerWeek <= 1}
+                onClick={() => updateDays(daysPerWeek - 1)}
+                aria-label="Decrease travel days per week"
+              >
+                −
+              </button>
+              <input
+                id="days"
+                type="range"
+                min="1"
+                max="7"
+                step="1"
+                value={daysPerWeek}
+                onChange={(e) => updateDays(parseInt(e.target.value, 10))}
+              />
+              <button
+                className="btn icon-btn"
+                disabled={daysPerWeek >= 7}
+                onClick={() => updateDays(daysPerWeek + 1)}
+                aria-label="Increase travel days per week"
+              >
+                +
+              </button>
+            </div>
+            <div className="scale num" style={{ justifyContent: 'space-between', margin: '0 4px' }}>
+              <span>1 day</span>
+              <span style={{ color: 'var(--muted2)', fontWeight: 600 }}>
+                {daysPerWeek * 2} trips/wk · {yearTrips}/yr
+              </span>
+              <span>7 days</span>
+            </div>
           </div>
 
           <div className="insight" aria-live="polite">
@@ -454,6 +664,11 @@ export default function App() {
             <p style={{ fontWeight: 600 }}>{insightA}</p>
             {insightB && <p style={{ fontSize: '13px', color: 'var(--muted2)' }}>{insightB}</p>}
             {insightC && <p style={{ fontSize: '13px', color: 'var(--muted2)' }}>{insightC}</p>}
+            {co2Sentence && (
+              <p className="co2-callout">
+                {co2Sentence}
+              </p>
+            )}
           </div>
 
           <button className="btn" onClick={handleReset} style={{ alignSelf: 'flex-start', minHeight: '36px', padding: '6px 14px', fontSize: '13px' }}>
@@ -463,9 +678,12 @@ export default function App() {
 
         <ComparisonChart
           computed={computed}
+          scales={scales}
           budget={budget}
           time={time}
           timeframe={timeframe}
+          daysPerWeek={daysPerWeek}
+          weights={weights}
           view={view}
           sort={sort}
           selected={selected}
@@ -476,9 +694,11 @@ export default function App() {
           onTimeframeChange={handleTimeframeChange}
           onViewChange={handleViewChange}
           onSortChange={handleSortChange}
+          onWeightsChange={handleWeightsChange}
           onPickMode={handlePickMode}
           onHoverMode={setHover}
           onReset={handleReset}
+          onWidenLimits={handleWidenLimits}
         />
 
         <section className="panel col-side" aria-labelledby="h-sel" aria-live="polite" data-tour="panel-decision" style={{ gap: '14px' }}>
@@ -495,6 +715,7 @@ export default function App() {
               selMode={selMode}
               modes={modes}
               tf={tf}
+              daysPerWeek={daysPerWeek}
               isChosen={chosen === selMode.id}
               onChoose={() => {
                 setChosen(selMode.id);
@@ -502,6 +723,7 @@ export default function App() {
                   mode: selMode.id,
                   budget,
                   time,
+                  daysPerWeek,
                   timeframe,
                   view,
                 });
@@ -618,11 +840,11 @@ export default function App() {
           </div>
           <p>{scenarioData.scenario.dataWarning}</p>
           <div>
-            <h3 style={{ fontSize: '16px', marginBottom: '6px' }}>Timeframe assumptions</h3>
+            <h3 style={{ fontSize: '16px', marginBottom: '6px' }}>Timeframe assumptions ({daysPerWeek} days/week)</h3>
             <ul>
-              <li>1 Week = 5 round trips (10 one-way commutes)</li>
-              <li>1 Semester = 15 teaching weeks (150 one-way commutes)</li>
-              <li>1 Year = 30 academic weeks (300 one-way commutes)</li>
+              <li>1 Week = {daysPerWeek} round trips ({daysPerWeek * 2} one-way commutes)</li>
+              <li>1 Semester = 15 teaching weeks ({daysPerWeek * 30} one-way commutes)</li>
+              <li>1 Year = 30 academic weeks ({yearTrips} one-way commutes)</li>
             </ul>
           </div>
           <div>
@@ -656,13 +878,15 @@ export default function App() {
   );
 }
 
-function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear, onToggleSwitch }) {
+function SelectedDetailsPanel({ selMode, modes, tf, daysPerWeek, isChosen, onChoose, onClear, onToggleSwitch }) {
   const [showSwitch, setShowSwitch] = useState(false);
   const mult = tf.mult;
+  const yearTrips = daysPerWeek * 2 * 30;
   const mc = MODE_COLORS[selMode.id];
 
   const sign = (d, fmt, same) => (Math.abs(d) < 1e-9 ? same : `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), mult)}`);
   const lowestAll = minBy(modes, 'kgCO2e');
+  const highestAll = maxBy(modes, 'kgCO2e');
   const fastestAll = minBy(modes, 'minutes');
   const tp = (d) =>
     d > 0 ? `takes ${fmtTime(d, mult)} longer` : d < 0 ? `is ${fmtTime(-d, mult)} faster` : 'takes the same time';
@@ -670,20 +894,29 @@ function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear,
     d > 1e-9 ? `costs ${eur(d, mult)} more` : d < -1e-9 ? `costs ${eur(-d, mult)} less` : 'costs the same';
 
   let trade;
+  let yearlyImpact = '';
   if (selMode.id === lowestAll.id) {
     trade = `${selMode.label} has the lowest estimated CO₂e.`;
     if (fastestAll.id !== selMode.id) {
       trade += ` vs ${fastestAll.label}: ${tp(selMode.minutes - fastestAll.minutes)}, ${cp(selMode.costEUR - fastestAll.costEUR)} (${tf.unit}).`;
     }
+    if (highestAll && highestAll.kgCO2e > selMode.kgCO2e + 1e-9) {
+      const saved = highestAll.kgCO2e - selMode.kgCO2e;
+      const pct = Math.round((saved / highestAll.kgCO2e) * 100);
+      yearlyImpact = `Over 1 academic year (${daysPerWeek} days/wk, ${yearTrips} trips), picking ${selMode.label} instead of ${highestAll.label} avoids ${kg(saved, yearTrips)} of CO₂e (${pct}% less).`;
+    }
   } else {
     const lower = modes.filter((m) => m.kgCO2e < selMode.kgCO2e - 1e-9);
     const lf = lower.filter((m) => m.eligible);
     const alt = minBy(lf.length ? lf : lower, 'kgCO2e');
-    trade = `Switching to ${alt.label} cuts ${kg(selMode.kgCO2e - alt.kgCO2e, mult)} CO₂e (${tf.unit}); it ${tp(alt.minutes - selMode.minutes)}, ${cp(alt.costEUR - selMode.costEUR)}.`;
+    const saved = selMode.kgCO2e - alt.kgCO2e;
+    const pct = selMode.kgCO2e > 1e-9 ? Math.round((saved / selMode.kgCO2e) * 100) : 0;
+    trade = `Switching to ${alt.label} cuts ${kg(saved, mult)} CO₂e (${tf.unit}); it ${tp(alt.minutes - selMode.minutes)}, ${cp(alt.costEUR - selMode.costEUR)}.`;
+    yearlyImpact = `Over 1 academic year (${daysPerWeek} days/wk, ${yearTrips} trips), switching from ${selMode.label} to ${alt.label} cuts ${kg(saved, yearTrips)} of CO₂e (${pct}% less).`;
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '13px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
         <span
           className="mode-ic"
@@ -713,9 +946,14 @@ function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear,
         <div className="tile"><div className="a">CO₂e</div><div className="b">{kg(selMode.kgCO2e, mult).replace(' kg', '')}{selMode.id === 'bicycle' ? '*' : ''}</div><div className="c">kg {tf.unit}</div></div>
       </div>
 
-      <div style={{ background: mc.soft, border: `1px solid ${mc.border}`, borderRadius: '12px', padding: '12px' }}>
-        <div className="kicker" style={{ marginBottom: '4px', color: mc.text }}>TRADE-OFF ({tf.label.toUpperCase()})</div>
+      <div style={{ background: mc.soft, border: `1px solid ${mc.border}`, borderRadius: '12px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+        <div className="kicker" style={{ color: mc.text }}>TRADE-OFF ({tf.label.toUpperCase()})</div>
         <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--ink)' }}>{trade}</p>
+        {yearlyImpact && (
+          <p className="co2-callout" style={{ margin: 0 }}>
+            {yearlyImpact}
+          </p>
+        )}
       </div>
 
       <div>
@@ -765,7 +1003,7 @@ function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear,
 
       {isChosen ? (
         <div role="status" style={{ background: 'var(--ok-bg)', borderRadius: '12px', padding: '10px 12px', color: 'var(--ok)', fontSize: '13.5px' }}>
-          <strong>You chose {selMode.label}.</strong> Try adjusting limits or timeframes to compare.
+          <strong>You chose {selMode.label}.</strong> Try adjusting limits, days/week, or timeframes to compare.
         </div>
       ) : (
         <button className="btn btn-primary" style={{ minHeight: '40px' }} onClick={onChoose}>

@@ -6,10 +6,10 @@ export const GUIDE_STEPS = [
     id: 'priorities',
     target: 'panel-priorities',
     stepLabel: 'Step 1 of 4 · Left Panel',
-    title: 'Set your personal limits',
+    title: 'Set your limits & days per week',
     description:
-      'Use the sliders on the left to set your maximum budget (€) and travel time (minutes) per trip. Each mode has its own color across the entire app, and modes outside a limit are flagged with a dashed orange ring.',
-    tip: 'Watch the colored transport icons under each slider—they show where each option sits relative to your limit.',
+      'Use the sliders on the left to set your maximum budget (€), travel time (minutes), and how many days per week you commute. Each mode has its own color across the app, and modes outside a limit get a dashed orange ring.',
+    tip: 'Watch the summary box update with your plain-language yearly CO₂e savings as you drag the sliders.',
   },
   {
     id: 'compare',
@@ -26,8 +26,8 @@ export const GUIDE_STEPS = [
     stepLabel: 'Step 3 of 4 · Top Right of Chart',
     title: 'Scale up to a week, semester, or year',
     description:
-      'Small per-trip differences add up quickly. Toggle between 1 Trip, 1 Week, 1 Semester, and 1 Year to see how money, travel hours, and CO₂e accumulate over time.',
-    tip: 'Your per-trip filter limits stay active while all numbers scale proportionally.',
+      'Small per-trip differences add up fast. Toggle between 1 Trip, 1 Week, 1 Semester, and 1 Year—scaled automatically by your travel days per week—to see cumulative cost, hours, and CO₂e.',
+    tip: 'Your per-trip filter limits stay active while all totals scale proportionally.',
   },
   {
     id: 'decision',
@@ -35,7 +35,7 @@ export const GUIDE_STEPS = [
     stepLabel: 'Step 4 of 4 · Right Panel',
     title: 'Inspect a mode and make your choice',
     description:
-      'Click any row, line, or bubble in the chart to inspect its exact numbers on the right. Expand "If you switched to another mode" for pairwise deltas, or open the mode cards below if you want a full side-by-side summary.',
+      'Click any row, line, or bubble in the chart to inspect its exact numbers and yearly CO₂e impact on the right. Expand "If you switched to another mode" for pairwise deltas, or open the mode cards below for a side-by-side summary.',
     tip: 'Once you find the balance that suits you, click "Choose [Mode] for this trip" to confirm.',
   },
 ];
