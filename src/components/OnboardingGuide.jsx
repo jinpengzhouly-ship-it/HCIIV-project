@@ -8,8 +8,8 @@ export const GUIDE_STEPS = [
     stepLabel: 'Step 1 of 4 · Left Panel',
     title: 'Set your personal limits',
     description:
-      'Use the sliders on the left to set your maximum budget (€) and travel time (minutes) for a one-way 15 km trip. Modes that exceed either limit are automatically flagged so you can see why they do not fit.',
-    tip: 'Watch the small transport icons underneath each slider—they show where each option sits relative to your limit.',
+      'Use the sliders on the left to set your maximum budget (€) and travel time (minutes) per trip. Each mode has its own color across the entire app, and modes outside a limit are flagged with a dashed orange ring.',
+    tip: 'Watch the colored transport icons under each slider—they show where each option sits relative to your limit.',
   },
   {
     id: 'compare',
@@ -17,8 +17,8 @@ export const GUIDE_STEPS = [
     stepLabel: 'Step 2 of 4 · Center Panel',
     title: 'Compare trade-offs across views',
     description:
-      'The center workspace compares Car, Train, Bus, and Bicycle across Cost, Travel Time, and CO₂e emissions. Switch between "All metrics" bars, the "Slopegraph", "Weighted Rank", or the "2D Trade-off Map" to view the same trip from different angles.',
-    tip: 'Dashed vertical lines inside the bars mark your active budget and time limits.',
+      'The center chart compares Car (red), Train (blue), Bus (purple), and Bicycle (green) across Cost, Travel Time, and CO₂e. Start with "All metrics" or switch to the Slopegraph, Weighted Rank, or 2D Trade-off Map.',
+    tip: 'Dashed lines mark your active budget and time limits; striped orange bars mark values over a limit.',
   },
   {
     id: 'timeframe',
@@ -26,16 +26,16 @@ export const GUIDE_STEPS = [
     stepLabel: 'Step 3 of 4 · Top Right of Chart',
     title: 'Scale up to a week, semester, or year',
     description:
-      'Small per-trip differences add up quickly. Toggle between 1 Trip, 1 Week, 1 Semester, and 1 Year to see how much money, travel hours, and CO₂e accumulate over time.',
+      'Small per-trip differences add up quickly. Toggle between 1 Trip, 1 Week, 1 Semester, and 1 Year to see how money, travel hours, and CO₂e accumulate over time.',
     tip: 'Your per-trip filter limits stay active while all numbers scale proportionally.',
   },
   {
     id: 'decision',
     target: 'panel-decision',
-    stepLabel: 'Step 4 of 4 · Right Panel & Cards',
+    stepLabel: 'Step 4 of 4 · Right Panel',
     title: 'Inspect a mode and make your choice',
     description:
-      'Click any row, chart bubble, or bottom card to inspect its exact numbers on the right. The panel shows how much money, time, and CO₂e you would gain or lose by switching to another mode.',
+      'Click any row, line, or bubble in the chart to inspect its exact numbers on the right. Expand "If you switched to another mode" for pairwise deltas, or open the mode cards below if you want a full side-by-side summary.',
     tip: 'Once you find the balance that suits you, click "Choose [Mode] for this trip" to confirm.',
   },
 ];

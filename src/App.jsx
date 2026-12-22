@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import scenarioData from './data/demo-15km.json';
 import {
+  MODE_COLORS,
   ICON,
   OK_PATH,
   NO_PATH,
@@ -19,9 +20,21 @@ import ComparisonChart from './components/ComparisonChart';
 import OnboardingGuide from './components/OnboardingGuide';
 import RouteSearchBar from './components/RouteSearchBar';
 
+const VALID_VIEWS = new Set(['all', 'slope', 'weighted', 'map', 'cost', 'time', 'co2']);
+
 function Icon({ d, size = 20, sw = 1.9 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={sw}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d={d} />
     </svg>
   );
@@ -36,7 +49,8 @@ export default function App() {
   const initialBudget = clampB(parseFloat(q.get('budget') ?? scenarioData.defaultPreferences.maxBudgetEUR));
   const initialTime = clampT(parseFloat(q.get('time') ?? scenarioData.defaultPreferences.maxTimeMinutes));
   const initialTf = q.get('tf') || 'trip';
-  const initialView = q.get('view') || 'all';
+  const rawView = q.get('view');
+  const initialView = rawView && VALID_VIEWS.has(rawView) ? rawView : 'all';
 
   const [budget, setBudget] = useState(initialBudget);
   const [time, setTime] = useState(initialTime);
@@ -47,6 +61,7 @@ export default function App() {
   const [sort, setSort] = useState('fixed');
   const [hover, setHover] = useState(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [cardsOpen, setCardsOpen] = useState(false);
 
   const [activeModes, setActiveModes] = useState(scenarioData.modes);
   const [routeInfo, setRouteInfo] = useState({
@@ -183,28 +198,28 @@ export default function App() {
     logEvent('filters_reset');
   };
 
-  const limText = `a ${eur(budget)} budget and ${time}-minute limit`;
   let insightA = '';
   let insightB = '';
   let insightC = '';
 
   if (n === 0) {
-    insightA = 'No option fits both limits. Increase your budget or travel time to see more choices.';
+    insightA = 'No option fits both limits.';
     const best = modes.reduce((acc, m) => {
       const score = Math.max(0, m.costEUR - budget) / 10 + Math.max(0, m.minutes - time) / 75;
       return !acc || score < acc.score ? { m, score } : acc;
     }, null);
     const parts = [];
-    if (!best.m.inBudget) parts.push(`a budget of ${eur(best.m.costEUR)}`);
-    if (!best.m.inTime) parts.push(`a ${ceil5(best.m.minutes)}-minute limit`);
-    insightB = `Closest option: ${best.m.label} would fit with ${joinList(parts)}.`;
+    if (!best.m.inBudget) parts.push(eur(best.m.costEUR));
+    if (!best.m.inTime) parts.push(`${ceil5(best.m.minutes)} min`);
+    insightB = `Closest: ${best.m.label} needs ${joinList(parts)}.`;
   } else {
     insightA =
       n === 4
-        ? `With ${limText}, every sample mode fits. Tighten a limit to see how the options change.`
+        ? 'All 4 modes fit your current limits.'
         : n === 1
-        ? `With ${limText}, ${elig[0].label} is the only sample mode that meets both limits.`
-        : `With ${limText}, ${joinList(elig.map((m) => m.label))} meet both limits.`;
+        ? `Only ${elig[0].label} fits both limits.`
+        : `${joinList(elig.map((m) => m.label))} fit both limits.`;
+
     if (n < 4) {
       const single = modes.filter((m) => !m.eligible && (m.inBudget || m.inTime));
       if (single.length) {
@@ -213,22 +228,22 @@ export default function App() {
           return !acc || s < acc.s ? { m, s } : acc;
         }, null).m;
         insightB = p.inBudget
-          ? `Raise your travel-time limit to ${ceil5(p.minutes)} min to also consider ${p.label}.`
-          : `Raise your budget to ${eur(p.costEUR)} to also consider ${p.label}.`;
+          ? `Raise time to ${ceil5(p.minutes)} min for ${p.label}.`
+          : `Raise budget to ${eur(p.costEUR)} for ${p.label}.`;
       } else {
-        insightB = 'The remaining modes would need both a higher budget and more time.';
+        insightB = 'Others exceed both budget and time.';
       }
     }
     if (n >= 2) {
       insightC =
         lowCo2.id === fastest.id
-          ? `Among these, ${lowCo2.label} is both the fastest and has the lowest estimated CO₂e.`
-          : `Among these, ${lowCo2.label} has the lowest estimated CO₂e (${kg(lowCo2.kgCO2e, mult)} ${tf.unit}) and ${fastest.label} is the fastest (${fastest.minutes} min/trip).`;
+          ? `Fastest & lowest CO₂e: ${lowCo2.label}.`
+          : `Lowest CO₂e: ${lowCo2.label} (${kg(lowCo2.kgCO2e, mult)}). Fastest: ${fastest.label} (${fastest.minutes} min).`;
     }
   }
 
   const selMode = modes.find((m) => m.id === selected);
-  const countText = `${n} of 4 modes ${n === 1 ? 'fits' : 'fit'} your limits`;
+  const countText = `${n} of 4 fit`;
 
   return (
     <div className="wrap">
@@ -238,7 +253,7 @@ export default function App() {
             background: '#FEF3E4',
             border: '1.5px solid #EDD3B1',
             borderRadius: '14px',
-            padding: '10px 16px',
+            padding: '8px 14px',
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
@@ -256,16 +271,16 @@ export default function App() {
           <button
             className="btn"
             onClick={handleExportLog}
-            style={{ minHeight: '34px', padding: '4px 14px', fontSize: '13px' }}
+            style={{ minHeight: '32px', padding: '4px 12px', fontSize: '13px' }}
           >
             Export Session Log (.json)
           </button>
         </div>
       )}
 
-      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <svg width="38" height="38" viewBox="0 0 44 44" aria-hidden="true">
             <rect width="44" height="44" rx="12" fill="#02364B" />
             <path d="M10 31 C 16 31, 16 22, 22 22 S 28 13, 34 13" fill="none" stroke="#7FD1C7" strokeWidth="2.4" strokeLinecap="round" />
             <circle cx="10" cy="31" r="3.2" fill="#EEFBF9" />
@@ -273,11 +288,11 @@ export default function App() {
             <circle cx="34" cy="13" r="3.2" fill="#EEFBF9" />
           </svg>
           <div>
-            <h1 style={{ fontSize: '24px', lineHeight: 1.15, letterSpacing: '-.01em' }}>Interactive Transit Trade-offs</h1>
-            <p className="sub" style={{ marginTop: '2px' }}>Find the balance between time, cost and carbon.</p>
+            <h1 style={{ fontSize: '21px', lineHeight: 1.15, letterSpacing: '-.01em' }}>Interactive Transit Trade-offs</h1>
+            <p className="sub" style={{ marginTop: '1px', fontSize: '13.5px' }}>Balance travel time, cost, and CO₂e.</p>
           </div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
           <span
             className="pill"
             style={
@@ -289,30 +304,41 @@ export default function App() {
             }
           >
             {routeInfo.isLive
-              ? 'Live NS & OpenRouteService data'
+              ? 'Live NS & ORS data'
               : scenarioData.scenario.isSynthetic
               ? 'Illustrative data'
               : 'Sourced Dutch data'}
           </span>
-          <button className="btn" onClick={handleOpenGuide}>Quick guide</button>
-          <button className="btn" onClick={() => setAboutOpen(true)}>About these estimates</button>
+          <button className="btn" style={{ minHeight: '36px', padding: '6px 14px', fontSize: '13px' }} onClick={handleOpenGuide}>Quick guide</button>
+          <button className="btn" style={{ minHeight: '36px', padding: '6px 14px', fontSize: '13px' }} onClick={() => setAboutOpen(true)}>About</button>
         </div>
       </header>
 
-      <section aria-label="Scenario" style={{ background: 'var(--navy)', color: '#fff', borderRadius: '20px', padding: '22px 28px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '20px' }}>
-        <div style={{ flex: '1 1 420px', minWidth: 0 }}>
-          <div style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.12em', color: '#9FE0D6' }}>YOUR COMMUTE</div>
-          <h2 style={{ color: '#fff', margin: '4px 0 6px', fontSize: '30px', lineHeight: 1.15 }}>{routeInfo.heading}</h2>
-          <p style={{ margin: 0, color: '#D3ECEA', maxWidth: '640px' }}>
-            You&apos;re choosing how to travel to university. Adjust how much money and time you can spend, compare the options, and decide what suits you.
-          </p>
+      <section
+        aria-label="Scenario"
+        style={{
+          background: 'var(--navy)',
+          color: '#fff',
+          borderRadius: '16px',
+          padding: '13px 20px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+        }}
+      >
+        <div style={{ flex: '1 1 360px', minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '6px 14px' }}>
+          <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '.1em', color: '#9FE0D6' }}>YOUR COMMUTE</span>
+          <h2 style={{ color: '#fff', fontSize: '21px', lineHeight: 1.15 }}>{routeInfo.heading}</h2>
+          <span style={{ color: '#D3ECEA', fontSize: '13.5px' }}>Set limits, compare trade-offs, and choose a mode.</span>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-          <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+          <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)', fontSize: '12px', padding: '4px 10px' }}>
             {routeInfo.isLive ? `${routeInfo.km} km live route` : '15 km benchmark'}
           </span>
-          <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)' }}>
-            Viewing: {tf.label} ({tf.unit})
+          <span className="pill" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.22)', fontSize: '12px', padding: '4px 10px' }}>
+            {tf.label} ({tf.unit})
           </span>
         </div>
       </section>
@@ -346,15 +372,15 @@ export default function App() {
       )}
 
       <div className="main-row">
-        <section className="panel col-side" aria-labelledby="h-prio" data-tour="panel-priorities" style={{ gap: '22px' }}>
+        <section className="panel col-side" aria-labelledby="h-prio" data-tour="panel-priorities" style={{ gap: '16px' }}>
           <div>
-            <h2 id="h-prio" style={{ fontSize: '19px' }}>Your priorities</h2>
-            <p className="sub">Set your per-trip limits to see which options still work.</p>
+            <h2 id="h-prio" style={{ fontSize: '18px' }}>Your priorities</h2>
+            <p className="sub" style={{ fontSize: '13.5px' }}>Set your per-trip limits.</p>
           </div>
 
           <div className="ctrl">
             <div className="ctrl-head">
-              <label htmlFor="budget">Maximum budget (per trip)</label>
+              <label htmlFor="budget">Max budget</label>
               <span className="ctrl-val num">{eur(budget)}</span>
             </div>
             <div className="ctrl-row">
@@ -363,18 +389,32 @@ export default function App() {
               <button className="btn icon-btn" disabled={budget >= 10} onClick={() => updateBudget(budget + 0.5)} aria-label="Increase budget by €0.50">+</button>
             </div>
             <div className="markers" aria-hidden="true">
-              {modes.map((m) => (
-                <div key={m.id} className={`marker ${m.inBudget ? 'in' : 'out'}`} style={{ left: `${(Math.min(10, m.costEUR) / 10) * 100}%` }} title={`${m.label} ${eur(m.costEUR)}`}>
-                  <Icon d={ICON[m.id]} size={14} sw={2} />
-                </div>
-              ))}
+              {modes.map((m) => {
+                const mc = MODE_COLORS[m.id];
+                return (
+                  <div
+                    key={m.id}
+                    className={`marker ${m.inBudget ? 'in' : 'out'}`}
+                    style={{
+                      left: `${(Math.min(10, m.costEUR) / 10) * 100}%`,
+                      background: m.inBudget ? mc.fill : '#FFFFFF',
+                      color: m.inBudget ? '#FFFFFF' : mc.text,
+                      border: m.inBudget ? '1.5px solid #FFFFFF' : '2px dashed #C9761A',
+                      opacity: m.inBudget ? 1 : 0.85,
+                    }}
+                    title={`${m.label} ${eur(m.costEUR)}${m.inBudget ? '' : ' (over budget)'}`}
+                  >
+                    <Icon d={ICON[m.id]} size={13} sw={2} />
+                  </div>
+                );
+              })}
             </div>
             <div className="scale num"><span>€0</span><span>€5</span><span>€10</span></div>
           </div>
 
           <div className="ctrl">
             <div className="ctrl-head">
-              <label htmlFor="time">Maximum travel time (per trip)</label>
+              <label htmlFor="time">Max travel time</label>
               <span className="ctrl-val num">{time} min</span>
             </div>
             <div className="ctrl-row">
@@ -383,26 +423,42 @@ export default function App() {
               <button className="btn icon-btn" disabled={time >= 90} onClick={() => updateTime(time + 5)} aria-label="Increase travel time by 5 minutes">+</button>
             </div>
             <div className="markers" aria-hidden="true">
-              {modes.map((m) => (
-                <div key={m.id} className={`marker ${m.inTime ? 'in' : 'out'}`} style={{ left: `${((Math.min(90, Math.max(15, m.minutes)) - 15) / 75) * 100}%` }} title={`${m.label} ${m.minutes} min`}>
-                  <Icon d={ICON[m.id]} size={14} sw={2} />
-                </div>
-              ))}
+              {modes.map((m) => {
+                const mc = MODE_COLORS[m.id];
+                return (
+                  <div
+                    key={m.id}
+                    className={`marker ${m.inTime ? 'in' : 'out'}`}
+                    style={{
+                      left: `${((Math.min(90, Math.max(15, m.minutes)) - 15) / 75) * 100}%`,
+                      background: m.inTime ? mc.fill : '#FFFFFF',
+                      color: m.inTime ? '#FFFFFF' : mc.text,
+                      border: m.inTime ? '1.5px solid #FFFFFF' : '2px dashed #C9761A',
+                      opacity: m.inTime ? 1 : 0.85,
+                    }}
+                    title={`${m.label} ${m.minutes} min${m.inTime ? '' : ' (over time)'}`}
+                  >
+                    <Icon d={ICON[m.id]} size={13} sw={2} />
+                  </div>
+                );
+              })}
             </div>
             <div className="scale num"><span>15 min</span><span>50</span><span>90 min</span></div>
           </div>
 
           <div className="insight" aria-live="polite">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-              <span className="kicker">WHAT YOUR LIMITS MEAN</span>
+              <span className="kicker">SUMMARY</span>
               <span className="count num">{countText}</span>
             </div>
-            <p>{insightA}</p>
-            {insightB && <p style={{ fontSize: '14px', color: 'var(--muted2)' }}>{insightB}</p>}
-            {insightC && <p style={{ fontSize: '14px', color: 'var(--muted2)' }}>{insightC}</p>}
+            <p style={{ fontWeight: 600 }}>{insightA}</p>
+            {insightB && <p style={{ fontSize: '13px', color: 'var(--muted2)' }}>{insightB}</p>}
+            {insightC && <p style={{ fontSize: '13px', color: 'var(--muted2)' }}>{insightC}</p>}
           </div>
 
-          <button className="btn" onClick={handleReset} style={{ alignSelf: 'flex-start' }}>Reset filters</button>
+          <button className="btn" onClick={handleReset} style={{ alignSelf: 'flex-start', minHeight: '36px', padding: '6px 14px', fontSize: '13px' }}>
+            Reset filters
+          </button>
         </section>
 
         <ComparisonChart
@@ -415,6 +471,8 @@ export default function App() {
           selected={selected}
           hover={hover}
           locked={isLocked}
+          routeKm={routeInfo.km}
+          isLive={routeInfo.isLive}
           onTimeframeChange={handleTimeframeChange}
           onViewChange={handleViewChange}
           onSortChange={handleSortChange}
@@ -423,13 +481,13 @@ export default function App() {
           onReset={handleReset}
         />
 
-        <section className="panel col-side" aria-labelledby="h-sel" aria-live="polite" data-tour="panel-decision" style={{ gap: '16px' }}>
-          <h2 id="h-sel" style={{ fontSize: '19px' }}>Your selected option</h2>
+        <section className="panel col-side" aria-labelledby="h-sel" aria-live="polite" data-tour="panel-decision" style={{ gap: '14px' }}>
+          <h2 id="h-sel" style={{ fontSize: '18px' }}>Selected option</h2>
           {!selMode ? (
             <div className="empty-sel">
-              <p style={{ margin: 0, fontWeight: 600 }}>Select a transport mode to explore its trade-offs.</p>
+              <p style={{ margin: 0, fontWeight: 600, fontSize: '14.5px' }}>Click a mode to inspect its trade-offs.</p>
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-                Click a row in the chart, a bubble on the map, or a card below.
+                Pick any row, line, or bubble in the chart.
               </p>
             </div>
           ) : (
@@ -453,77 +511,110 @@ export default function App() {
                 setChosen(null);
                 logEvent('mode_cleared');
               }}
+              onToggleSwitch={(open) => logEvent('switch_compare_toggle', { open, mode: selMode.id })}
             />
           )}
         </section>
       </div>
 
       <section aria-labelledby="h-modes" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' }}>
-          <h2 id="h-modes" style={{ fontSize: '19px' }}>Transport modes ({tf.label})</h2>
-          <span className="num" style={{ fontSize: '14px', color: 'var(--muted)' }}>
-            {countText} · Showing figures {tf.unit}
-          </span>
+        <div className="cards-bar">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 12px' }}>
+            <h2 id="h-modes" style={{ fontSize: '16px' }}>Detailed mode cards ({tf.label})</h2>
+            <span className="num" style={{ fontSize: '13px', color: 'var(--muted)' }}>
+              {countText} · {tf.unit}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={cardsOpen}
+            aria-controls="mode-cards-grid"
+            onClick={() => {
+              const next = !cardsOpen;
+              setCardsOpen(next);
+              logEvent('cards_toggle', { open: next });
+            }}
+            style={{ minHeight: '34px', padding: '5px 14px', fontSize: '13px' }}
+          >
+            {cardsOpen ? 'Hide cards ▲' : 'Show mode cards ▼'}
+          </button>
         </div>
-        <div className="cards">
-          {modes.map((m) => {
-            const isSel = selected === m.id;
-            const badges = [];
-            if (n > 1 && lowCo2?.id === m.id) badges.push('Lowest CO₂e that fits');
-            if (n > 1 && lowCost?.id === m.id) badges.push('Cheapest that fits');
-            if (n > 1 && fastest?.id === m.id) badges.push('Fastest that fits');
-            return (
-              <button
-                key={m.id}
-                className={`card ${isSel ? 'is-sel' : ''} ${m.eligible ? '' : 'out'} ${hover === m.id ? 'is-hover' : ''}`}
-                aria-pressed={isSel}
-                onClick={() => handlePickMode(m.id)}
-                onMouseEnter={() => setHover(m.id)}
-                onMouseLeave={() => setHover(null)}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', width: '100%' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
-                    <span className={`mode-ic ${isSel ? 'ic-sel' : m.eligible ? 'ic-in' : 'ic-out'}`} style={{ width: '40px', height: '40px' }}>
-                      <Icon d={ICON[m.id]} size={22} />
+
+        {cardsOpen && (
+          <div id="mode-cards-grid" className="cards">
+            {modes.map((m) => {
+              const isSel = selected === m.id;
+              const mc = MODE_COLORS[m.id];
+              const badges = [];
+              if (n > 1 && lowCo2?.id === m.id) badges.push('Lowest CO₂e that fits');
+              if (n > 1 && lowCost?.id === m.id) badges.push('Cheapest that fits');
+              if (n > 1 && fastest?.id === m.id) badges.push('Fastest that fits');
+              return (
+                <button
+                  key={m.id}
+                  className={`card ${isSel ? 'is-sel' : ''} ${m.eligible ? '' : 'out'} ${hover === m.id ? 'is-hover' : ''}`}
+                  style={{
+                    borderColor: isSel ? mc.fill : hover === m.id ? mc.border : m.eligible ? 'var(--border)' : '#E8BF90',
+                  }}
+                  aria-pressed={isSel}
+                  onClick={() => handlePickMode(m.id)}
+                  onMouseEnter={() => setHover(m.id)}
+                  onMouseLeave={() => setHover(null)}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', width: '100%' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                      <span
+                        className="mode-ic"
+                        style={{
+                          width: '38px',
+                          height: '38px',
+                          background: isSel ? mc.fill : mc.soft,
+                          color: isSel ? '#FFFFFF' : mc.text,
+                          border: `1.5px solid ${isSel ? mc.fill : mc.border}`,
+                        }}
+                      >
+                        <Icon d={ICON[m.id]} size={20} />
+                      </span>
+                      <span style={{ fontSize: '17px', fontWeight: 700, color: 'var(--navy)' }}>{m.label}</span>
                     </span>
-                    <span style={{ fontSize: '18px', fontWeight: 700, color: 'var(--navy)' }}>{m.label}</span>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: isSel ? mc.text : 'var(--muted)' }}>
+                      {isSel ? 'Selected' : 'Select'}
+                    </span>
                   </span>
-                  <span style={{ fontSize: '12px', fontWeight: 700, color: isSel ? 'var(--navy)' : 'var(--muted)' }}>
-                    {isSel ? 'Selected' : 'Select'}
+                  <span className={`chip ${m.eligible ? 'ok' : 'no'}`} style={{ alignSelf: 'flex-start' }}>
+                    <Icon d={m.eligible ? OK_PATH : NO_PATH} size={12} sw={3} />
+                    {m.eligible ? 'Within your limits' : m.reason}
                   </span>
-                </span>
-                <span className={`chip ${m.eligible ? 'ok' : 'no'}`} style={{ alignSelf: 'flex-start' }}>
-                  <Icon d={m.eligible ? OK_PATH : NO_PATH} size={12} sw={3} />
-                  {m.eligible ? 'Within your limits' : `Outside your limits · ${m.reason}`}
-                </span>
-                <span className="facts num">
-                  <span style={{ display: 'flex', flexDirection: 'column' }}>
-                    <span>Cost</span>
-                    <span className="fv" style={{ color: m.inBudget ? 'var(--ink)' : 'var(--warn)' }}>{eur(m.costEUR, mult)}</span>
+                  <span className="facts num">
+                    <span style={{ display: 'flex', flexDirection: 'column' }}>
+                      <span>Cost</span>
+                      <span className="fv" style={{ color: m.inBudget ? 'var(--ink)' : 'var(--warn)' }}>{eur(m.costEUR, mult)}</span>
+                    </span>
+                    <span style={{ display: 'flex', flexDirection: 'column' }}>
+                      <span>Time</span>
+                      <span className="fv" style={{ color: m.inTime ? 'var(--ink)' : 'var(--warn)' }}>{fmtTime(m.minutes, mult)}</span>
+                    </span>
+                    <span style={{ display: 'flex', flexDirection: 'column' }}>
+                      <span>CO₂e</span>
+                      <span className="fv">{kg(m.kgCO2e, mult)}{m.id === 'bicycle' ? '*' : ''}</span>
+                    </span>
                   </span>
-                  <span style={{ display: 'flex', flexDirection: 'column' }}>
-                    <span>Time</span>
-                    <span className="fv" style={{ color: m.inTime ? 'var(--ink)' : 'var(--warn)' }}>{fmtTime(m.minutes, mult)}</span>
+                  <span style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', minHeight: '22px' }}>
+                    {badges.map((b) => <span key={b} className="badge">{b}</span>)}
                   </span>
-                  <span style={{ display: 'flex', flexDirection: 'column' }}>
-                    <span>CO₂e</span>
-                    <span className="fv">{kg(m.kgCO2e, mult)}{m.id === 'bicycle' ? '*' : ''}</span>
-                  </span>
-                </span>
-                <span style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', minHeight: '24px' }}>
-                  {badges.map((b) => <span key={b} className="badge">{b}</span>)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <div className={`overlay ${aboutOpen ? 'open' : ''}`} onClick={(e) => e.target === e.currentTarget && setAboutOpen(false)}>
         <div className="drawer" role="dialog" aria-modal="true" aria-labelledby="h-about">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
             <h2 id="h-about" style={{ fontSize: '22px' }}>About these estimates</h2>
-            <button className="btn icon-btn" onClick={() => setAboutOpen(false)} aria-label="Close" style={{ width: '44px', height: '44px' }}>✕</button>
+            <button className="btn icon-btn" onClick={() => setAboutOpen(false)} aria-label="Close" style={{ width: '40px', height: '40px' }}>✕</button>
           </div>
           <p>{scenarioData.scenario.dataWarning}</p>
           <div>
@@ -565,8 +656,11 @@ export default function App() {
   );
 }
 
-function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear }) {
+function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear, onToggleSwitch }) {
+  const [showSwitch, setShowSwitch] = useState(false);
   const mult = tf.mult;
+  const mc = MODE_COLORS[selMode.id];
+
   const sign = (d, fmt, same) => (Math.abs(d) < 1e-9 ? same : `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), mult)}`);
   const lowestAll = minBy(modes, 'kgCO2e');
   const fastestAll = minBy(modes, 'minutes');
@@ -577,28 +671,37 @@ function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear 
 
   let trade;
   if (selMode.id === lowestAll.id) {
-    trade = `${selMode.label} has the lowest estimated emissions in this sample.`;
+    trade = `${selMode.label} has the lowest estimated CO₂e.`;
     if (fastestAll.id !== selMode.id) {
-      trade += ` Compared with ${fastestAll.label}, the fastest option, it ${tp(selMode.minutes - fastestAll.minutes)} and ${cp(selMode.costEUR - fastestAll.costEUR)} (${tf.unit}).`;
+      trade += ` vs ${fastestAll.label}: ${tp(selMode.minutes - fastestAll.minutes)}, ${cp(selMode.costEUR - fastestAll.costEUR)} (${tf.unit}).`;
     }
   } else {
     const lower = modes.filter((m) => m.kgCO2e < selMode.kgCO2e - 1e-9);
     const lf = lower.filter((m) => m.eligible);
     const alt = minBy(lf.length ? lf : lower, 'kgCO2e');
-    trade = `Switching to ${alt.label} would lower estimated emissions by ${kg(selMode.kgCO2e - alt.kgCO2e, mult)} CO₂e ${tf.unit}; it ${tp(alt.minutes - selMode.minutes)} and ${cp(alt.costEUR - selMode.costEUR)}.`;
+    trade = `Switching to ${alt.label} cuts ${kg(selMode.kgCO2e - alt.kgCO2e, mult)} CO₂e (${tf.unit}); it ${tp(alt.minutes - selMode.minutes)}, ${cp(alt.costEUR - selMode.costEUR)}.`;
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <span className="mode-ic ic-sel" style={{ width: '48px', height: '48px', borderRadius: '12px' }}>
-          <Icon d={ICON[selMode.id]} size={26} />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '13px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <span
+          className="mode-ic"
+          style={{
+            width: '44px',
+            height: '44px',
+            borderRadius: '12px',
+            background: mc.fill,
+            color: '#FFFFFF',
+          }}
+        >
+          <Icon d={ICON[selMode.id]} size={24} />
         </span>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: '22px', fontWeight: 700, color: 'var(--navy)', lineHeight: 1.1 }}>{selMode.label}</div>
+          <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--navy)', lineHeight: 1.1 }}>{selMode.label}</div>
           <span className={`chip ${selMode.eligible ? 'ok' : 'no'}`} style={{ marginTop: '4px' }}>
             <Icon d={selMode.eligible ? OK_PATH : NO_PATH} size={12} sw={3} />
-            {selMode.eligible ? 'Within your limits' : `Outside your limits · ${selMode.reason}`}
+            {selMode.eligible ? 'Within your limits' : selMode.reason}
           </span>
         </div>
         <button className="btn icon-btn" onClick={onClear} aria-label="Clear selection">✕</button>
@@ -610,39 +713,64 @@ function SelectedDetailsPanel({ selMode, modes, tf, isChosen, onChoose, onClear 
         <div className="tile"><div className="a">CO₂e</div><div className="b">{kg(selMode.kgCO2e, mult).replace(' kg', '')}{selMode.id === 'bicycle' ? '*' : ''}</div><div className="c">kg {tf.unit}</div></div>
       </div>
 
-      <div style={{ background: 'var(--tint)', borderRadius: '14px', padding: '14px' }}>
-        <div className="kicker" style={{ marginBottom: '6px' }}>THE TRADE-OFF ({tf.label.toUpperCase()})</div>
-        <p style={{ margin: 0, fontSize: '14px' }}>{trade}</p>
+      <div style={{ background: mc.soft, border: `1px solid ${mc.border}`, borderRadius: '12px', padding: '12px' }}>
+        <div className="kicker" style={{ marginBottom: '4px', color: mc.text }}>TRADE-OFF ({tf.label.toUpperCase()})</div>
+        <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--ink)' }}>{trade}</p>
       </div>
 
       <div>
-        <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--navy)', marginBottom: '8px' }}>If you switched to ({tf.unit})…</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          {modes.filter((m) => m.id !== selMode.id).map((m) => (
-            <div key={m.id} className="cmp">
-              <span style={{ color: 'var(--teal)', marginTop: '2px' }}><Icon d={ICON[m.id]} size={20} /></span>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', fontSize: '14px', fontWeight: 700, color: 'var(--navy)' }}>
-                  {m.label}
-                  <span style={{ fontSize: '11px', color: m.eligible ? 'var(--ok)' : 'var(--warn)' }}>{m.eligible ? 'FITS' : m.reason.toUpperCase()}</span>
+        <button
+          type="button"
+          className="switch-toggle"
+          aria-expanded={showSwitch}
+          onClick={() => {
+            const next = !showSwitch;
+            setShowSwitch(next);
+            onToggleSwitch?.(next);
+          }}
+        >
+          <span>If you switched to another mode…</span>
+          <span aria-hidden="true" style={{ fontSize: '11px' }}>{showSwitch ? '▲' : '▼'}</span>
+        </button>
+
+        {showSwitch && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '8px' }}>
+            {modes.filter((m) => m.id !== selMode.id).map((m) => {
+              const otherColor = MODE_COLORS[m.id];
+              return (
+                <div key={m.id} className="cmp">
+                  <span style={{ color: otherColor.text, marginTop: '2px' }}><Icon d={ICON[m.id]} size={18} /></span>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', fontSize: '13.5px', fontWeight: 700, color: 'var(--navy)' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <span className="sw-dot" style={{ background: otherColor.fill }} />
+                        {m.label}
+                      </span>
+                      <span style={{ fontSize: '10.5px', color: m.eligible ? 'var(--ok)' : 'var(--warn)' }}>
+                        {m.eligible ? 'FITS' : m.reason.toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="num" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: '12.5px', color: 'var(--muted2)' }}>
+                      <span>{sign(m.costEUR - selMode.costEUR, eur, 'same cost')}</span>
+                      <span>{sign(m.minutes - selMode.minutes, fmtTime, 'same time')}</span>
+                      <span>{sign(m.kgCO2e - selMode.kgCO2e, (v, mlt) => `${kg(v, mlt)} CO₂e`, 'same CO₂e')}</span>
+                    </div>
+                  </div>
                 </div>
-                <div className="num" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', fontSize: '13px', color: 'var(--muted2)' }}>
-                  <span>{sign(m.costEUR - selMode.costEUR, eur, 'same cost')}</span>
-                  <span>{sign(m.minutes - selMode.minutes, fmtTime, 'same time')}</span>
-                  <span>{sign(m.kgCO2e - selMode.kgCO2e, (v, mlt) => `${kg(v, mlt)} CO₂e`, 'same CO₂e')}</span>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {isChosen ? (
-        <div role="status" style={{ background: 'var(--ok-bg)', borderRadius: '12px', padding: '12px 14px', color: 'var(--ok)', fontSize: '14px' }}>
-          <strong>You chose {selMode.label}.</strong> Try different limits or timeframes to see how the impact scales.
+        <div role="status" style={{ background: 'var(--ok-bg)', borderRadius: '12px', padding: '10px 12px', color: 'var(--ok)', fontSize: '13.5px' }}>
+          <strong>You chose {selMode.label}.</strong> Try adjusting limits or timeframes to compare.
         </div>
       ) : (
-        <button className="btn btn-primary" onClick={onChoose}>Choose {selMode.label} for this trip</button>
+        <button className="btn btn-primary" style={{ minHeight: '40px' }} onClick={onChoose}>
+          Choose {selMode.label} for this trip
+        </button>
       )}
     </div>
   );

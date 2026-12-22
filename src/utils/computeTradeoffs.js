@@ -1,3 +1,30 @@
+export const MODE_COLORS = {
+  car: {
+    fill: '#C83E3B',
+    soft: '#FCECEB',
+    border: '#F0C2C0',
+    text: '#A52E2B',
+  },
+  train: {
+    fill: '#1D6FA5',
+    soft: '#E8F3FA',
+    border: '#B8D7EA',
+    text: '#15537C',
+  },
+  bus: {
+    fill: '#7B4EA3',
+    soft: '#F2ECF8',
+    border: '#D4C2E6',
+    text: '#5E3880',
+  },
+  bicycle: {
+    fill: '#1F8A5B',
+    soft: '#E6F5EE',
+    border: '#B2DFCA',
+    text: '#166844',
+  },
+};
+
 export const ICON = {
   car: 'M3 15.5V12l1.8-4.6A2 2 0 0 1 6.7 6h10.6a2 2 0 0 1 1.9 1.4L21 12v3.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z M3 12h18 M6 16.5V19 M18 16.5V19 M7 14h1.5 M15.5 14H17',
   train: 'M7 3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z M4 10h16 M12 3v7 M8 13.5h.01 M16 13.5h.01 M8 17l-2 4 M16 17l2 4',
